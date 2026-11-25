@@ -28,6 +28,7 @@
  *    28Mar2024	   gfa 			 add option for BaroPres conversion from mBar -> inHg
  *    31Aug2025	   thebearmay	 make sure format is selected before use
  *    04Sep2025					 put the template processing back in
+ *    25Nov2026    iamtrep       skip a poll that returns the sample already processed
  */
 import java.text.SimpleDateFormat
 import groovy.json.JsonSlurper
@@ -129,6 +130,7 @@ def updated(){
     }
     if(pollRate == null)
         device.updateSetting("pollRate",[value:0,type:"number"])
+    state.remove("lastSampleTime") // preferences may change units: process the next poll in full
     runIn(1, "refresh")
 }
 
@@ -155,6 +157,12 @@ void dataRefresh(retData){
         return
     }
     if(debugEnabled) log.debug "$retData.data ${retData.data.size()}"
+    // time is the sample's own time: the same value means the sensor has not reported since the last poll
+    if(retData.data.time != null && retData.data.time == state.lastSampleTime) {
+        if(debugEnabled) log.debug "sample ${retData.data.time} already processed, skipping update"
+        return
+    }
+    state.lastSampleTime = retData.data.time
     retData.data.each{
         if(debugEnabled) log.debug "Each:${it.key}"
         def unit = ""

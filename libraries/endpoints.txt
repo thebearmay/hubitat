@@ -306,7 +306,9 @@
 * Time	 * Time Server			
 * Time	 *    Get: /hub/advanced/ntpServer			
 * Time	 *    Scan/Set: /hub/advanced/scanForNtpServers	
-* Time	 *    Set: /hub/advanced/ntpServer/<ipAddr>    
+* Time	 *    Set: /hub/advanced/ntpServer/<ipAddr>
+* Time	 *    <POST>/location/updateTimeJson
+* Time	 *      {time: "2026-11-30T12:58:13.122Z"}
 * Time	 *			
 * UI	 * Hub UI 			
 * UI	 * /hub2/hubData

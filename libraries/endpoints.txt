@@ -371,4 +371,7 @@
 * ZWave  * 
 * ZWave  * 2.4.3.145 - complete reset of the JS install
 * ZWave  * /hub/zwave2/cleanInstallZWaveJS
+* ZWave  * 
+* ZWave  * /hub/zwave/localBackup/create <POST>
+* ZWave  * /hub/zwave/localBackup/download/
 /* 

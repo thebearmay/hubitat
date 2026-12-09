@@ -25,10 +25,12 @@ import java.text.SimpleDateFormat
  * 2023-02-06 thebearmay    v1.2.18 set powerSource on battery report or power applied
  * 2023-02-27 thebearmay    v1.2.19 implement Home and Away
  * 2023--5-26 thebearmay    v1.2.20 replace infoEnable with txtEnable
+ * 2026-12-08 chsbusch-dot  v1.2.21 refresh() requests the temperature in the configured scale (configParam2 is stored as a String,
+ *                          so configParam2==0 never matched and refresh always asked for Celsius)
  *
  */
 
-static String version()	{  return "1.2.20" }
+static String version()	{  return "1.2.21" }
 metadata {
     definition (name: "Advanced Honeywell T6 Pro Thermostat", 
                 namespace: "djdizzyd", 
@@ -428,7 +430,7 @@ void pollDeviceData() {
 void refresh() {
     List<hubitat.zwave.Command> cmds=[]
     cmds.add(zwave.batteryV1.batteryGet())
-    cmds.add(zwave.sensorMultilevelV5.sensorMultilevelGet(sensorType: 1, scale: configParam2==0?1:0))
+    cmds.add(zwave.sensorMultilevelV5.sensorMultilevelGet(sensorType: 1, scale: (configParam2 ?: 0).toInteger()==0?1:0))
     cmds.add(zwave.sensorMultilevelV5.sensorMultilevelGet(sensorType: 5, scale: 0))
     cmds.add(zwave.thermostatFanModeV3.thermostatFanModeGet())
     cmds.add(zwave.thermostatFanStateV1.thermostatFanStateGet())

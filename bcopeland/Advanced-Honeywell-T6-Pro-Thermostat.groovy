@@ -27,6 +27,7 @@ import java.text.SimpleDateFormat
  * 2023--5-26 thebearmay    v1.2.20 replace infoEnable with txtEnable
  * 2026-12-08 chsbusch-dot  v1.2.21 refresh() requests the temperature in the configured scale (configParam2 is stored as a String,
  *                          so configParam2==0 never matched and refresh always asked for Celsius)
+ *                          ignore temperature reports outside 32..104 F (0..40 C), which the T6 sends when it mislabels a report's scale
  *
  */
 
@@ -94,6 +95,8 @@ metadata {
 @Field static Map SET_PRESENCE=["not present":0x00, "present":0xFF]
 @Field static Map PRESENCE_VALUE=[0x00:"not present",0xFF:"present"]
 @Field static List<String> supportedThermostatFanModes=["on","auto","circulate"]
+@Field static Integer TEMP_SANITY_MIN_F = 32   // just outside the T6 Pro's rated 37..102 F; a report outside this has a mislabeled scale
+@Field static Integer TEMP_SANITY_MAX_F = 104
 @Field static List<String> supportedThermostatModes=["auto", "off", "heat", "emergency heat", "cool"]
 @Field static Map ZWAVE_NOTIFICATION_TYPES=[0:"Reserved", 1:"Smoke", 2:"CO", 3:"CO2", 4:"Heat", 5:"Water", 6:"Access Control", 7:"Home Security", 8:"Power Management", 9:"System", 10:"Emergency", 11:"Clock", 12:"First"]
 @Field static Map configParams = [
@@ -592,6 +595,11 @@ void zwaveEvent(hubitat.zwave.commands.batteryv1.BatteryReport cmd) {
 void zwaveEvent(hubitat.zwave.commands.sensormultilevelv5.SensorMultilevelReport cmd) {
     if (cmd.sensorType.toInteger() == 1) {
         if (logEnable) log.debug "got temp: ${cmd.scaledSensorValue}"
+        Double tempF = (cmd.scale == 1 ? cmd.scaledSensorValue : celsiusToFahrenheit(cmd.scaledSensorValue)) as Double
+        if (tempF < TEMP_SANITY_MIN_F || tempF > TEMP_SANITY_MAX_F) {
+            log.warn "${device.displayName} ignoring implausible temperature report ${cmd.scaledSensorValue} (scale ${cmd.scale})"
+            return
+        }
         if(configParam2.toInteger() != cmd.scale.toInteger()) //temperature scale and configParam2 have reversed values
             eventProcess(name: "temperature", value: cmd.scaledSensorValue, unit: cmd.scale == 1 ? "F" : "C")//, isStateChange: sendAllTemps)
         else //Temperature Scale reported mismatch 

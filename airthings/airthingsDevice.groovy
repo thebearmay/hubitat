@@ -37,7 +37,7 @@ import groovy.transform.Field
 #include thebearmay.templateProcessing
 
 @SuppressWarnings('unused')
-static String version() {return "0.0.21"}
+static String version() {return "0.0.22"}
 
 metadata {
     definition (

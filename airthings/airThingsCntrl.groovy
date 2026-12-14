@@ -19,7 +19,7 @@
  *    13Dec2026    iamtrep       Pause polling on HTTP 429 (Retry-After, else 5 min doubling to 60 min)
 */
 
-static String version()	{  return '0.1.6'  }
+static String version()	{  return '0.1.8'  }
 import groovy.transform.Field
 import java.net.URLEncoder
 import groovy.json.JsonOutput

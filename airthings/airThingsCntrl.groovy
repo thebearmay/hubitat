@@ -17,9 +17,10 @@
  *    16Oct2022    thebearmay    Code cleanup
  *    16Nov2023    thebearmay    Allow removal of a child device outside of app uninstall
  *    13Dec2026    iamtrep       Optional encrypted storage of the secret and token; token masked on the page, kept out of debug logs
+ *    13Dec2026    iamtrep       Pause polling on HTTP 429 (Retry-After, else 5 min doubling to 60 min)
 */
 
-static String version()	{  return '0.1.6'  }
+static String version()	{  return '0.1.8'  }
 import groovy.transform.Field
 import java.net.URLEncoder
 import groovy.json.JsonOutput
@@ -29,6 +30,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 // Decrypted secrets by "<app id>:<name>" as [ciphertext, plaintext]: decrypt() is slow
 @Field static final ConcurrentHashMap<String, List<String>> SECRET_CACHE = new ConcurrentHashMap<>()
+
+// Pause after a 429; the API limits requests per client, so every hub using the same client shares it
+@Field static final long RATE_LIMIT_MIN_S = 300
+@Field static final long RATE_LIMIT_MAX_S = 3600
 
 definition (
 	name: 			"Air Things Cloud", 
@@ -190,6 +195,10 @@ void getAuth(command){
 def apiGet (command){
     if(!state.tokenExpires)
         return
+    if(state.rateLimitedUntil && now() < (state.rateLimitedUntil as long)) {
+        if(debugEnabled) log.debug "apiGet - rate limited, skipping $command"
+        return
+    }
     if(new Date().getTime().toLong() >= state?.tokenExpires?.toLong() - 3000) //if token has expired or is within 3 seconds of expiring
         getAuth("reAuth")
     // commands should take the form "devices/${devId}/optionalParams
@@ -215,6 +224,11 @@ def getApi(resp, data){
         if(debugEnabled) 
             log.debug "$resp.properties - $data.cmd - ${resp.getStatus()}"
         if(resp.getStatus() == 200 || resp.getStatus() == 207){
+            if(state.rateLimitBackoff) {
+                state.remove("rateLimitBackoff")
+                state.remove("rateLimitedUntil")
+                log.info "getApi - Airthings rate limit cleared, polling resumed"
+            }
             if(resp.data){
                 if(data.cmd == "devices"){
                     def jsonData = (HashMap) resp.json
@@ -242,6 +256,8 @@ def getApi(resp, data){
             }
         } else if(resp.getStatus() == 401) {
             log.error "getApi - 401 Unauthorized for ${data.cmd}, check API credentials"
+        } else if(resp.getStatus() == 429) {
+            rateLimited(resp, data.cmd)
         } else {
             log.error "getApi - unexpected response ${resp.getStatus()} for ${data.cmd}"
         }
@@ -250,6 +266,32 @@ def getApi(resp, data){
     }
 }
                    
+
+void rateLimited(resp, String cmd){
+    // polls already in flight when the first 429 arrived must not extend the pause
+    if(state.rateLimitedUntil && now() < (state.rateLimitedUntil as long))
+        return
+    long backoff = state.rateLimitBackoff ? Math.min((state.rateLimitBackoff as long) * 2, RATE_LIMIT_MAX_S) : RATE_LIMIT_MIN_S
+    state.rateLimitBackoff = backoff
+    Map hdrs = rateLimitHeaders(resp)
+    String ra = hdrs.find { k, v -> k.equalsIgnoreCase("Retry-After") }?.value
+    long wait = ra?.trim()?.isLong() ? Math.min(Math.max(ra.trim().toLong(), backoff), RATE_LIMIT_MAX_S) : backoff
+    state.rateLimitedUntil = now() + wait * 1000
+    log.warn "getApi - 429 for ${cmd}: Airthings rate limit reached, polling paused ${wait / 60} min${hdrs ? " ${hdrs}" : ''}"
+}
+
+Map rateLimitHeaders(resp){
+    // name -> value; values are HeaderEntry objects on 2.5.3 and Strings on 2.5.0
+    Map out = [:]
+    try {
+        resp.getHeaders()?.each { k, v ->
+            if("$k" ==~ /(?i).*(ratelimit|retry-after).*/) out["$k"] = v instanceof String ? v : "${v?.value}"
+        }
+    } catch(Exception e) {
+        if(debugEnabled) log.debug "rateLimitHeaders - $e.message"
+    }
+    return out
+}
 
 // End API
 

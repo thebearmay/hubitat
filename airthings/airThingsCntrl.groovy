@@ -16,11 +16,12 @@
  *    ----         ---           ----
  *    16Oct2022    thebearmay    Code cleanup
  *    16Nov2023    thebearmay    Allow removal of a child device outside of app uninstall
+ *    27Dec2026    iamtrep       Log the reason with an unexpected response (a 408 may be a timeout or a dropped connection)
  *    13Dec2026    iamtrep       Optional encrypted storage of the secret and token; token masked on the page, kept out of debug logs
  *    13Dec2026    iamtrep       Pause polling on HTTP 429 (Retry-After, else 5 min doubling to 60 min)
 */
 
-static String version()	{  return '0.1.8'  }
+static String version()	{  return '0.1.9'  }
 import groovy.transform.Field
 import java.net.URLEncoder
 import groovy.json.JsonOutput
@@ -259,7 +260,9 @@ def getApi(resp, data){
         } else if(resp.getStatus() == 429) {
             rateLimited(resp, data.cmd)
         } else {
-            log.error "getApi - unexpected response ${resp.getStatus()} for ${data.cmd}"
+            // 408 is also what the hub gives when no answer came; its error message then says why
+            String reason = resp.hasError() ? resp.getErrorMessage() : null
+            log.error "getApi - unexpected response ${resp.getStatus()}${reason ? " ($reason)" : ''} for ${data.cmd}"
         }
     } catch (Exception e) {
         log.error "getApi - $e.message"        

@@ -28,6 +28,8 @@ import java.text.SimpleDateFormat
  * 2026-12-08 chsbusch-dot  v1.2.21 refresh() requests the temperature in the configured scale (configParam2 is stored as a String,
  *                          so configParam2==0 never matched and refresh always asked for Celsius)
  *                          ignore temperature reports outside 32..104 F (0..40 C), which the T6 sends when it mislabels a report's scale
+ * 2026-12-30 chsbusch-dot  v1.2.21 set powerSource from the node's joined role (C wire = always listening) unless a mains loss
+ *                          was reported; a battery report used to set it to battery whenever it was empty
  *
  */
 
@@ -212,6 +214,7 @@ void zwaveEvent(hubitat.zwave.commands.notificationv3.NotificationReport cmd) {
                 break
             case 1:
                 // Power has been applied
+                state.remove("mainsLost")
                 evt.isStateChange=true
                 evt.name="powerSource"
                 evt.value="mains"
@@ -220,6 +223,7 @@ void zwaveEvent(hubitat.zwave.commands.notificationv3.NotificationReport cmd) {
                 break
             case 2:
                 // AC mains disconnected
+                state.mainsLost=true
                 evt.name="powerSource"
                 evt.isStateChange=true
                 evt.value="battery"
@@ -227,6 +231,7 @@ void zwaveEvent(hubitat.zwave.commands.notificationv3.NotificationReport cmd) {
                 break
             case 3:
                 // AC mains re-connected
+                state.remove("mainsLost")
                 runIn(10,"syncClock")
                 evt.name="powerSource"
                 evt.isStateChange=true
@@ -574,12 +579,22 @@ void zwaveEvent(hubitat.zwave.commands.associationv2.AssociationGroupingsReport 
     state.associationGroups = cmd.supportedGroupings
 }
 
+// The T6 answers "unknown" when asked for its power state. It joins as an always listening node
+// on the C wire and as a sleeping node on batteries, so use that role unless it reported a mains loss.
+String currentPowerSource() {
+    if (state.mainsLost) return "battery"
+    String nodeInfo = getDataValue("zwNodeInfo")?.trim()
+    if (!nodeInfo) return device.currentValue("powerSource") ?: "battery"
+    Integer capability = Integer.parseInt(nodeInfo.tokenize(" ,")[0].replace("0x", ""), 16)
+    return (capability & 0x80) ? "mains" : "battery"
+}
+
 void zwaveEvent(hubitat.zwave.commands.batteryv1.BatteryReport cmd) {
     if (logEnable) log.debug "got battery report: ${cmd.batteryLevel}"
-    Map evt = [name: "powerSource", value: "battery"]
-    if(device.currentValue("powerSource") == null)
-        eventProcess(evt)
-    evt.name = "battery"
+    String source = currentPowerSource()
+    if (device.currentValue("powerSource") != source)
+        eventProcess([name: "powerSource", value: source, descriptionText: "${device.displayName} power source is ${source}"])
+    Map evt = [name: "battery"]
     evt.unit = "%"
     if (cmd.batteryLevel == 0xFF) {
         evt.descriptionText = "${device.displayName} has a low battery"

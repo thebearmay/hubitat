@@ -25,10 +25,15 @@ import java.text.SimpleDateFormat
  * 2023-02-06 thebearmay    v1.2.18 set powerSource on battery report or power applied
  * 2023-02-27 thebearmay    v1.2.19 implement Home and Away
  * 2023--5-26 thebearmay    v1.2.20 replace infoEnable with txtEnable
+ * 2026-12-08 chsbusch-dot  v1.2.21 refresh() requests the temperature in the configured scale (configParam2 is stored as a String,
+ *                          so configParam2==0 never matched and refresh always asked for Celsius)
+ *                          ignore temperature reports outside 32..104 F (0..40 C), which the T6 sends when it mislabels a report's scale
+ * 2026-12-30 chsbusch-dot  v1.2.21 set powerSource from the node's joined role (C wire = always listening) unless a mains loss
+ *                          was reported; a battery report used to set it to battery whenever it was empty
  *
  */
 
-static String version()	{  return "1.2.20" }
+static String version()	{  return "1.2.21" }
 metadata {
     definition (name: "Advanced Honeywell T6 Pro Thermostat", 
                 namespace: "djdizzyd", 
@@ -92,6 +97,8 @@ metadata {
 @Field static Map SET_PRESENCE=["not present":0x00, "present":0xFF]
 @Field static Map PRESENCE_VALUE=[0x00:"not present",0xFF:"present"]
 @Field static List<String> supportedThermostatFanModes=["on","auto","circulate"]
+@Field static Integer TEMP_SANITY_MIN_F = 32   // just outside the T6 Pro's rated 37..102 F; a report outside this has a mislabeled scale
+@Field static Integer TEMP_SANITY_MAX_F = 104
 @Field static List<String> supportedThermostatModes=["auto", "off", "heat", "emergency heat", "cool"]
 @Field static Map ZWAVE_NOTIFICATION_TYPES=[0:"Reserved", 1:"Smoke", 2:"CO", 3:"CO2", 4:"Heat", 5:"Water", 6:"Access Control", 7:"Home Security", 8:"Power Management", 9:"System", 10:"Emergency", 11:"Clock", 12:"First"]
 @Field static Map configParams = [
@@ -207,6 +214,7 @@ void zwaveEvent(hubitat.zwave.commands.notificationv3.NotificationReport cmd) {
                 break
             case 1:
                 // Power has been applied
+                state.remove("mainsLost")
                 evt.isStateChange=true
                 evt.name="powerSource"
                 evt.value="mains"
@@ -215,6 +223,7 @@ void zwaveEvent(hubitat.zwave.commands.notificationv3.NotificationReport cmd) {
                 break
             case 2:
                 // AC mains disconnected
+                state.mainsLost=true
                 evt.name="powerSource"
                 evt.isStateChange=true
                 evt.value="battery"
@@ -222,6 +231,7 @@ void zwaveEvent(hubitat.zwave.commands.notificationv3.NotificationReport cmd) {
                 break
             case 3:
                 // AC mains re-connected
+                state.remove("mainsLost")
                 runIn(10,"syncClock")
                 evt.name="powerSource"
                 evt.isStateChange=true
@@ -428,7 +438,7 @@ void pollDeviceData() {
 void refresh() {
     List<hubitat.zwave.Command> cmds=[]
     cmds.add(zwave.batteryV1.batteryGet())
-    cmds.add(zwave.sensorMultilevelV5.sensorMultilevelGet(sensorType: 1, scale: configParam2==0?1:0))
+    cmds.add(zwave.sensorMultilevelV5.sensorMultilevelGet(sensorType: 1, scale: (configParam2 ?: 0).toInteger()==0?1:0))
     cmds.add(zwave.sensorMultilevelV5.sensorMultilevelGet(sensorType: 5, scale: 0))
     cmds.add(zwave.thermostatFanModeV3.thermostatFanModeGet())
     cmds.add(zwave.thermostatFanStateV1.thermostatFanStateGet())
@@ -569,12 +579,22 @@ void zwaveEvent(hubitat.zwave.commands.associationv2.AssociationGroupingsReport 
     state.associationGroups = cmd.supportedGroupings
 }
 
+// The T6 answers "unknown" when asked for its power state. It joins as an always listening node
+// on the C wire and as a sleeping node on batteries, so use that role unless it reported a mains loss.
+String currentPowerSource() {
+    if (state.mainsLost) return "battery"
+    String nodeInfo = getDataValue("zwNodeInfo")?.trim()
+    if (!nodeInfo) return device.currentValue("powerSource") ?: "battery"
+    Integer capability = Integer.parseInt(nodeInfo.tokenize(" ,")[0].replace("0x", ""), 16)
+    return (capability & 0x80) ? "mains" : "battery"
+}
+
 void zwaveEvent(hubitat.zwave.commands.batteryv1.BatteryReport cmd) {
     if (logEnable) log.debug "got battery report: ${cmd.batteryLevel}"
-    Map evt = [name: "powerSource", value: "battery"]
-    if(device.currentValue("powerSource") == null)
-        eventProcess(evt)
-    evt.name = "battery"
+    String source = currentPowerSource()
+    if (device.currentValue("powerSource") != source)
+        eventProcess([name: "powerSource", value: source, descriptionText: "${device.displayName} power source is ${source}"])
+    Map evt = [name: "battery"]
     evt.unit = "%"
     if (cmd.batteryLevel == 0xFF) {
         evt.descriptionText = "${device.displayName} has a low battery"
@@ -590,6 +610,11 @@ void zwaveEvent(hubitat.zwave.commands.batteryv1.BatteryReport cmd) {
 void zwaveEvent(hubitat.zwave.commands.sensormultilevelv5.SensorMultilevelReport cmd) {
     if (cmd.sensorType.toInteger() == 1) {
         if (logEnable) log.debug "got temp: ${cmd.scaledSensorValue}"
+        Double tempF = (cmd.scale == 1 ? cmd.scaledSensorValue : celsiusToFahrenheit(cmd.scaledSensorValue)) as Double
+        if (tempF < TEMP_SANITY_MIN_F || tempF > TEMP_SANITY_MAX_F) {
+            log.warn "${device.displayName} ignoring implausible temperature report ${cmd.scaledSensorValue} (scale ${cmd.scale})"
+            return
+        }
         if(configParam2.toInteger() != cmd.scale.toInteger()) //temperature scale and configParam2 have reversed values
             eventProcess(name: "temperature", value: cmd.scaledSensorValue, unit: cmd.scale == 1 ? "F" : "C")//, isStateChange: sendAllTemps)
         else //Temperature Scale reported mismatch 

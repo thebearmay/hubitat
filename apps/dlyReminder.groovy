@@ -24,7 +24,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import groovy.transform.Field
 
-@Field sdfList = ["yyyyMMdd","ddMMYYYY","MMddyyyy","dd/MM/yyyy","MM/dd/yyyy"]
+@Field sdfList = ["yyyyMMdd","ddMMyyyy","MMddyyyy","dd/MM/yyyy","MM/dd/yyyy"]
 @Field sdfList2 = ["dd MMM", "ddMMM", "MMM dd", "ddMMMyyyy", "MM/dd", "dd/MM","[None]"]
 
 
